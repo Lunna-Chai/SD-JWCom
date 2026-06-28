@@ -231,26 +231,22 @@ mod tests {
         let sc_indices = vec![0, 2, 3]; // Select attributes to disclose
         println!("   Disclosed attributes indices: {:?}", sc_indices);
 
-        let alpha = prover.commit();
-        let e = verifier.challenge(alpha, sc_indices.clone());
-        println!("   Random Challenge e: {:?}", e);
         
-        let (beta, opened_items) = prover.prove(&sc_indices, &e)
+        let (sc_indices_tmp, challenge_k) = verifier.select_index(sc_indices.clone());
+        let (beta, _s, _e, _e1, c_r, opened_items) = prover.prove(&sc_indices_tmp, challenge_k)
             .expect("Failed to generate proof");
-        println!("   Generated Proof pi = {{");
-        println!("      beta: {:?}", beta.compress());
-        for (i, (val, _p, read_p, g)) in opened_items.iter().enumerate() {
-            println!("      item[{}]: value='{}', path={:?}, generator={:?}", sc_indices[i], val, read_p, g.compress());
-        }
-        println!("   }}");
+        let gen_time = step_start.elapsed(); // <--- CAPTURE ACCURATE TIME HERE
+        // [Omitted printing of beta and each opened_item to avoid standard output blocking and `.compress()` overhead from polluting the benchmark time]
         println!("5. Proof Generation Time: {:?}", step_start.elapsed());
 
         // 6. Verify Proof
         let step_start = Instant::now();
-        let valid = verifier.verify(beta, &opened_items).expect("Verification logic error");
-        println!("6. Proof Verification Time: {:?}", step_start.elapsed());
+        let valid = verifier.verify(beta, _s, _e, _e1, c_r, &opened_items).expect("Verification logic error");
+        let verify_time = step_start.elapsed();
+        let total_time_pure = total_start.elapsed(); // <--- CAPTURE PURE TOTAL TIME HERE BEFORE PRINTS
 
-        println!(">> Total Execution Time: {:?}", total_start.elapsed());
+        println!("6. Proof Verification Time: {:?}", verify_time);
+        println!(">> Total Crypto Execution Time (without trailing prints): {:?}", total_time_pure);
         assert!(valid, "Proof verification failed!");
         println!("==== Simple JSON Proof Benchmarks Completed ====\n");
     }
@@ -301,23 +297,18 @@ mod tests {
         let sc_indices: Vec<usize> = (0..100).collect(); // For complex proofs, selectively disclose 100 attributes
         println!("   Disclosed attributes indices: {:?}", sc_indices);
 
-        let alpha = prover.commit();
-        let e = verifier.challenge(alpha, sc_indices.clone());
-        println!("   Random Challenge e: {:?}", e);
-
-        let (beta, opened_items) = prover.prove(&sc_indices, &e)
+        
+        let (sc_indices_tmp, challenge_k) = verifier.select_index(sc_indices.clone());
+        let (beta, _s, _e, _e1, c_r, opened_items) = prover.prove(&sc_indices_tmp, challenge_k)
             .expect("Failed to generate proof");
-        println!("   Generated Proof pi = {{");
-        println!("      beta: {:?}", beta.compress());
-        for (i, (val, _p, read_p, g)) in opened_items.iter().enumerate() {
-            println!("      item[{}]: value='{}', path={:?}, generator={:?}", sc_indices[i], val, read_p, g.compress());
-        }
-        println!("   }}");
+        let gen_time = step_start.elapsed(); // <--- CAPTURE ACCURATE TIME HERE
+        // [Omitted printing of beta and each opened_item to avoid standard output blocking and `.compress()` overhead from polluting the benchmark time]
         println!("5. Proof Generation Time (Disclosing {:?} items): {:?}", opened_items.len(), step_start.elapsed());
+        println!("   >> Proof: {:?}", beta);
 
         // 5.5 Calculate and print proof size
-        let mut size_bytes = 32 + 32 + 32; // Commitment C, alpha, beta occupy space (each 32 bytes, Ristretto255 compressed format)
-        for (_v_node, _path_hash, readable_path, _g_node) in &opened_items {
+        let mut size_bytes = 32 * 5; // beta, s, e, e1, c_r occupy space (each 32 bytes, Ristretto255 compressed format)
+        for (_idx, _v_node, _path_hash, readable_path, _g_node) in &opened_items {
             for p in readable_path {
                 size_bytes += p.len();
             }
@@ -326,10 +317,12 @@ mod tests {
 
         // 6. Verify Proof
         let step_start = Instant::now();
-        let valid = verifier.verify(beta, &opened_items).expect("Verification logic error");
-        println!("6. Proof Verification Time: {:?}", step_start.elapsed());
+        let valid = verifier.verify(beta, _s, _e, _e1, c_r, &opened_items).expect("Verification logic error");
+        let verify_time = step_start.elapsed();
+        let total_time_pure = total_start.elapsed(); // <--- CAPTURE PURE TOTAL TIME HERE BEFORE PRINTS
 
-        println!(">> Total Execution Time: {:?}", total_start.elapsed());
+        println!("6. Proof Verification Time: {:?}", verify_time);
+        println!(">> Total Crypto Execution Time (without trailing prints): {:?}", total_time_pure);
         assert!(valid, "Proof verification failed!");
         println!("==== Complex JSON Benchmarks Completed ====\n");
     }
@@ -432,10 +425,10 @@ mod tests {
             let (c, z) = Commitment::compute_vector_commitment(&generators, &values).unwrap();
             let mut prover = Prover::new(generators, values, hash_strings, readable, c, z);
             let mut verifier = Verifier::new(c);
-            let alpha = prover.commit();
-            let e = verifier.challenge(alpha, vec![0, 1, 2]);
-            let (beta, opened) = prover.prove(&vec![0, 1, 2], &e).unwrap();
-            let _ = verifier.verify(beta, &opened).unwrap();
+            
+            let (sc_indices_tmp, challenge_k) = verifier.select_index(vec![0, 1, 2]);
+            let (beta, _s, _e, _e1, c_r, opened) = prover.prove(&sc_indices_tmp, challenge_k).unwrap();
+            let _ = verifier.verify(beta, _s, _e, _e1, c_r, &opened).unwrap();
         }
         
         let epochs = 5;
@@ -467,15 +460,15 @@ mod tests {
                     let mut verifier = Verifier::new(commitment);
                     
                     let sc_indices: Vec<usize> = (0..*opened_size).collect();
-                    let alpha = prover.commit();
-                    let e = verifier.challenge(alpha, sc_indices.clone());
-                    let (beta, opened_items) = prover.prove(&sc_indices, &e).unwrap();
+                    
+                    let (sc_indices_tmp, challenge_k) = verifier.select_index(sc_indices.clone());
+                    let (beta, _s, _e, _e1, c_r, opened_items) = prover.prove(&sc_indices_tmp, challenge_k).unwrap();
                     
                     let inner_iters = 10;
                     let start = Instant::now();
                     let mut valid = true;
                     for _ in 0..inner_iters {
-                        valid = verifier.verify(beta, &opened_items).unwrap();
+                        valid = verifier.verify(beta, _s, _e, _e1, c_r, &opened_items).unwrap();
                     }
                     let verify_time = (start.elapsed().as_secs_f64() * 1000.0) / (inner_iters as f64);
                     assert!(valid);
@@ -531,13 +524,13 @@ mod tests {
                 let sc_indices: Vec<usize> = (0..*opened_size).collect();
                 let mut prover = Prover::new(generators, values, hash_strings, readable, c, z);
                 let mut verifier = Verifier::new(c);
-                let alpha = prover.commit();
-                let e = verifier.challenge(alpha, sc_indices.clone());
-                let (_beta, opened) = prover.prove(&sc_indices, &e).unwrap();
                 
-                // Proof size calculation: Commitment C, alpha, beta (each 32 bytes, Ristretto255 compressed), plus paths.
-                let mut size_bytes = 32 + 32 + 32; // C, alpha, beta points
-                for (_v_node, _path_hash, readable_path, _g_node) in &opened {
+                let (sc_indices_tmp, challenge_k) = verifier.select_index(sc_indices.clone());
+                let (_beta, _s, _e, _e1, c_r, opened) = prover.prove(&sc_indices_tmp, challenge_k).unwrap();
+                
+                // Proof size calculation: beta, s, e, e1, c_r (each 32 bytes, Ristretto255 compressed), plus paths.
+                let mut size_bytes = 32 * 5 ; // beta, s, e, e1, c_r points
+                for (_idx, _v_node, _path_hash, readable_path, _g_node) in &opened {
                     for p in readable_path {
                         size_bytes += p.len();
                     }
@@ -579,9 +572,9 @@ mod tests {
             for _ in 0..warmup_iters {
                 let mut prover_w = Prover::new(generators.clone(), values.clone(), hash_strings.clone(), readable.clone(), commitment, z.clone());
                 let mut verifier_w = Verifier::new(commitment);
-                let alpha_w = prover_w.commit();
-                let e_w = verifier_w.challenge(alpha_w, sc_indices.clone());
-                let _ = prover_w.prove(&sc_indices, &e_w).unwrap();
+                
+                let (sc_indices_tmp_w, challenge_k_w) = verifier_w.select_index(sc_indices.clone());
+                let _ = prover_w.prove(&sc_indices_tmp_w, challenge_k_w).unwrap();
             }
             
             let mut samples: Vec<f64> = Vec::with_capacity(epochs);
@@ -591,9 +584,9 @@ mod tests {
                 let mut verifier = Verifier::new(commitment);
                 
                 let start = Instant::now();
-                let alpha = prover.commit();
-                let e = verifier.challenge(alpha, sc_indices.clone());
-                let _ = prover.prove(&sc_indices, &e).unwrap();
+                
+                let (sc_indices_tmp, challenge_k) = verifier.select_index(sc_indices.clone());
+                let _ = prover.prove(&sc_indices_tmp, challenge_k).unwrap();
                 samples.push(start.elapsed().as_secs_f64() * 1000.0);
             }
             
@@ -819,17 +812,17 @@ mod tests {
                 z,
             );
             let mut verifier = Verifier::new(commitment);
-            let alpha = prover.commit();
-            let e = verifier.challenge(alpha, sc_indices.clone());
-            let (beta, opened_items) = prover.prove(&sc_indices, &e).unwrap();
+            
+            let (sc_indices_tmp, challenge_k) = verifier.select_index(sc_indices.clone());
+            let (beta, _s, _e, _e1, c_r, opened_items) = prover.prove(&sc_indices_tmp, challenge_k).unwrap();
 
             // warm-up
-            let _ = verifier.verify(beta, &opened_items).unwrap();
+            let _ = verifier.verify(beta, _s, _e, _e1, c_r, &opened_items).unwrap();
 
             let mut total_time = 0.0;
             for _ in 0..epochs {
                 let start = Instant::now();
-                let valid = verifier.verify(beta, &opened_items).unwrap();
+                let valid = verifier.verify(beta, _s, _e, _e1, c_r, &opened_items).unwrap();
                 total_time += start.elapsed().as_secs_f64() * 1000.0;
                 assert!(valid);
             }
