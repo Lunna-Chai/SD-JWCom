@@ -1,8 +1,10 @@
 import subprocess
 import os
-import matplotlib
-import matplotlib.pyplot as plt
 import sys
+from collections import defaultdict
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
 
 def main():
@@ -62,7 +64,7 @@ def main():
 
     plt.figure(figsize=(8, 5))
     
-    plt.plot(sizes, times, marker='o', color='red', label='SD-JCom', linewidth=2)
+    plt.plot(sizes, times, marker='o', color='red', label='SD-JWCom', linewidth=2)
     if sdjwt_sizes:
         plt.plot(sdjwt_sizes, sdjwt_times, marker='s', color='blue', label='SD-JWT', linewidth=2)
     if bbs_sizes:

@@ -76,14 +76,15 @@ impl Prover {
         let c_r = z2 * h + self.commitment - sum_opened;
 
         let mut hasher = Sha256::new();
-        hasher.update(h.compress().as_bytes());
-        hasher.update(k.compress().as_bytes());
-        hasher.update(self.commitment.compress().as_bytes());
+        hasher.update(h.compress().as_bytes()); // pp
+        hasher.update(self.commitment.compress().as_bytes()); // C
         for &i in sc_indices {
             hasher.update(self.generators[i].compress().as_bytes());
             hasher.update((i as u64).to_le_bytes());
             hasher.update(self.values[i].as_bytes());
-        }
+        } // I, {v_j}
+        hasher.update(k.compress().as_bytes()); // k
+        
         hasher.update(alpha1.compress().as_bytes());
         hasher.update(alpha2.compress().as_bytes());
         
@@ -91,7 +92,7 @@ impl Prover {
         let e = Scalar::from_bytes_mod_order(e_bytes);
 
         let e2 = e - e1;
-        let beta = z2 * e2 + r; 
+        let beta = r - z2 * e2; 
 
         let opened_items = sc_indices.iter().map(|&i| {
             (i, self.values[i].clone(), self.paths[i].clone(), self.readable_paths[i].clone(), self.generators[i].clone())
@@ -162,22 +163,23 @@ impl Verifier {
         let x = c_r - self.commitment + sum_sc;
         let e2 = e - e1;
         
-        // alpha1 = beta * h - e2 * X
-        let expected_alpha1 = beta * h - e2 * x;
+        // alpha1 = beta * h + e2 * X
+        let expected_alpha1 = beta * h + e2 * x;
         
         // alpha2 = s * h - e1 * K
         let expected_alpha2 = s * h - e1 * k;
 
         // Recompute e = H(...)
         let mut hasher = Sha256::new();
-        hasher.update(h.compress().as_bytes());
-        hasher.update(k.compress().as_bytes());
-        hasher.update(self.commitment.compress().as_bytes());
+        hasher.update(h.compress().as_bytes()); // pp
+        hasher.update(self.commitment.compress().as_bytes()); // C
         for (idx, v_i, _, _, g_i) in opened_items {
             hasher.update(g_i.compress().as_bytes());
             hasher.update((*idx as u64).to_le_bytes());
             hasher.update(v_i.as_bytes());
-        }
+        } // I, {v_j}
+        hasher.update(k.compress().as_bytes()); // k
+        
         hasher.update(expected_alpha1.compress().as_bytes());
         hasher.update(expected_alpha2.compress().as_bytes());
         let expected_e_bytes: [u8; 32] = hasher.finalize().into();

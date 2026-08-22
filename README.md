@@ -1,9 +1,9 @@
 
-# SD-JCom: Efficient JSON Web Commitment for Selective Disclosure with Proof Non-transferability 
+#SD-JWCom: Efficient JSON Web Commitment for Selective Disclosure with Proof Non-transferability 
 
   
 
-A Rust implementation of a **Selective Disclosure JSON Credential** scheme based on **SD-JCom** over the **Ristretto255** implementation of Curve25519 provided by the `curve25519-dalek` library,. The protocol allows a client to commit to a structured JSON document and later selectively disclose chosen attributes with a zero-knowledge proof, while the server signs the commitment using **ES256K** (secp256k1 JWS).
+A Rust implementation of a **Selective Disclosure JSON Credential** scheme based on **SD-JWCom** over the **Ristretto255** implementation of Curve25519 provided by the `curve25519-dalek` library,. The protocol allows a client to commit to a structured JSON document and later selectively disclose chosen attributes with a zero-knowledge proof, while the server signs the commitment using **ES256K** (secp256k1 JWS).
 
   
 
@@ -41,7 +41,7 @@ A Rust implementation of a **Selective Disclosure JSON Credential** scheme based
 
   
 
-SD-JCom achieves selective disclosure of JSON attributes without revealing the full credential. The commitment scheme is cryptographically binding and the disclosure proofs are zero-knowledge. The approach is compared against SD-JWT and BBS+ in terms of:
+SD-JWCom achieves selective disclosure of JSON attributes without revealing the full credential. The commitment scheme is cryptographically binding and the disclosure proofs are zero-knowledge. The approach is compared against SD-JWT and BBS+ in terms of:
 
   
 
@@ -314,25 +314,25 @@ cd json-commit
 
   
 
-# Commitment / issuance time: SD-JCom vs SD-JWT vs BBS+
+# Commitment / issuance time: SD-JWCom vs SD-JWT vs BBS+
 
 python3 test_benchmarks.py
 
   
 
-# Proof generation time: SD-JCom vs SD-JWT vs BBS+
+# Proof generation time: SD-JWCom vs SD-JWT vs BBS+
 
 python3 test_proof_gen.py
 
   
 
-# Proof size: SD-JCom vs SD-JWT vs BBS+
+# Proof size: SD-JWCom vs SD-JWT vs BBS+
 
 python3 test_proof_size.py
 
   
 
-# Verification time: SD-JCom vs SD-JWT vs BBS+
+# Verification time: SD-JWCom vs SD-JWT vs BBS+
 
 python3 test_verify_benchmarks.py
 

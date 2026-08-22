@@ -1,9 +1,11 @@
 import subprocess
 import os
-import matplotlib
-import matplotlib.pyplot as plt
 import sys
 from collections import defaultdict
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import matplotlib.ticker as ticker
 
 def main():
     os.chdir('/home/parallels/Desktop/JSON_credential/json-credential/json-commit')
@@ -33,9 +35,9 @@ def main():
             bbs_sizes.append(int(data[0]))
             bbs_times.append(float(data[1]))
 
-    # SD-JCom with Pippenger MSM (depth-aware)
-    print("Running SD-JCom + Pippenger MSM Commit benchmarks...")
-    cmd4 = ["cargo", "test", "test_our_commit_pippenger_benchmarks", "--release", "--", "--nocapture"]
+    # SD-JWCom with Pippenger MSM (depth-aware)
+    print("Running SD-JWCom + Pippenger MSM Commit benchmarks...")
+    cmd4 = ["cargo", "test", "test_our_commit_benchmarks", "--release", "--", "--nocapture"]
     r4 = subprocess.run(cmd4, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     pip_by_depth = defaultdict(dict)
     for line in r4.stdout.splitlines():
@@ -47,7 +49,7 @@ def main():
             pip_by_depth[depth][size] = t
 
     if not pip_by_depth:
-        print("Failed to run SD-JCom Pippenger benchmarks!")
+        print("Failed to run SD-JWCom Pippenger benchmarks!")
         print(r4.stdout)
         print(r4.stderr[-2000:])
         sys.exit(1)
@@ -68,7 +70,7 @@ def main():
         plt.plot(bbs_sizes, bbs_times, marker='*', color='green',
                  linestyle='--', linewidth=2, label='BBS+')
 
-    # SD-JCom + Pippenger at two depths
+    # SD-JWCom + Pippenger at two depths
     depth_style = {
         2:  ('o', 'orange'),
         10: ('D', 'red'),
@@ -79,7 +81,7 @@ def main():
         marker, color = depth_style.get(depth, ('s', 'black'))
         plt.plot(sizes_d, times_d, marker=marker, color=color,
                  linestyle='-', linewidth=2,
-                 label=f'SD-JCom (Nesting Layer = {depth})')
+                 label=f'SD-JWCom (Nesting Layer = {depth})')
 
     plt.xlabel('Number of JSON Values', fontsize=12)
     plt.ylabel('Generation Time (ms)', fontsize=12)
@@ -102,7 +104,6 @@ def main():
     plt.ylim(0, max_y_200 * 1.1)
 
     ax = plt.gca()
-    import matplotlib.ticker as ticker
     ax.yaxis.set_major_locator(ticker.MaxNLocator(nbins=10))
     ax.yaxis.set_minor_locator(ticker.AutoMinorLocator(2))
     ax.grid(True, which='major', linestyle='-', alpha=0.8)

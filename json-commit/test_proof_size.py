@@ -1,9 +1,11 @@
 import subprocess
 import os
-import matplotlib
-import matplotlib.pyplot as plt
 import sys
 from collections import defaultdict
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import matplotlib.ticker as ticker
 
 def main():
     print("Running Proof Size Benchmarks...")
@@ -12,8 +14,8 @@ def main():
     plt.rcParams['font.sans-serif'] = ['DejaVu Sans', 'Arial', 'Helvetica', 'sans-serif']
     plt.rcParams['axes.unicode_minus'] = False
 
-    # SD-JCom proof size 
-    print("Running SD-JCom proof size benchmarks...")
+    # SD-JWCom proof size 
+    print("Running SD-JWCom proof size benchmarks...")
     cmd = ["cargo", "test", "test_proof_size_benchmarks", "--release", "--", "--nocapture"]
     result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     
@@ -33,7 +35,7 @@ def main():
                 data_by_depth[depth][size] = proof_size
             
     if not data_by_depth:
-        print("Failed to run SD-JCom benchmarks!")
+        print("Failed to run SD-JWCom benchmarks!")
         print(result.stdout)
         sys.exit(1)
 
@@ -75,7 +77,7 @@ def main():
         c = colors.get(depth, 'black')
         m = markers.get(depth, 'x')
     
-        label = f'SD-JCom (Nesting Layer = {depth})'
+        label = f'SD-JWCom (Nesting Layer = {depth})'
         plt.plot(sizes, sizes_kb, marker=m, color=c, label=label)
 
     if sdjwt_x:
@@ -94,7 +96,6 @@ def main():
     plt.ylim(0, max_y * 1.1)
     
     # Optional: ensure nice round ticks for Y axis
-    import matplotlib.ticker as ticker
     plt.gca().yaxis.set_major_locator(ticker.MaxNLocator(nbins=6, integer=False))
     
     plt.grid(True, linestyle='--', alpha=0.7)

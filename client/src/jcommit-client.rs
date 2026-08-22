@@ -382,7 +382,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     loop {
-        println!("\n=== SD-JCom Interactive Client (Ristretto255 / Curve25519) ===");
+        println!("\n=== SD-JWCom Interactive Client (Ristretto255 / Curve25519) ===");
         println!("1. [ONLINE]  Request JSON attributes from server");
         println!("2. [OFFLINE] Compute commitment C and blinding τ (local, no network)");
         println!("3. [ONLINE]  Submit C + τ for server verification & signing");

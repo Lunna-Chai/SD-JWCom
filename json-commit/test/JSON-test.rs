@@ -1214,7 +1214,7 @@ mod tests {
         println!("\n==== MSM Optimization Comparison ====");
         println!("epochs per sample: {}", epochs_per_size);
 
-        // Curve25519 / Ristretto255 (the curve used by SD-JCom, curve25519-dalek)
+        // Curve25519 / Ristretto255 (the curve used by SD-JWCom, curve25519-dalek)
         //   (1) Serial naive: scalar-multiply each point then accumulate
         //   (2) Pippenger: curve25519-dalek vartime_multiscalar_mul (Pippenger algorithm)
         {
@@ -1223,7 +1223,7 @@ mod tests {
             use curve25519_dalek::traits::{Identity, VartimeMultiscalarMul};
             use rand_core::OsRng;
 
-            println!("\n---- Curve: Curve25519 / Ristretto255 (SD-JCom) ----");
+            println!("\n---- Curve: Curve25519 / Ristretto255 (SD-JWCom) ----");
             println!("n,serial_naive_ms,pippenger_ms,speedup");
 
             for &n in &sizes {
