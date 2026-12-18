@@ -159,6 +159,20 @@ pub fn compute_path_hashes(paths: &[Vec<u8>]) -> Vec<String> {
         .collect()
 }
 
+/// Recompute the leaf path hash from the verification path carried in a proof.
+pub fn compute_path_hash_from_readable(readable_path: &[String]) -> Option<String> {
+    let (iv, segments) = readable_path.split_first()?;
+    let mut current_hash = PathNode::hash_function(iv.as_bytes());
+
+    for segment in segments {
+        let mut input = current_hash;
+        input.extend_from_slice(segment.as_bytes());
+        current_hash = PathNode::hash_function(&input);
+    }
+
+    compute_path_hashes(&[current_hash]).into_iter().next()
+}
+
 /// Simultaneously collect paths and corresponding leaf node values
 /// Returns (array of path hash strings, array of corresponding leaf values, array of readable paths)
 pub fn extract_paths_and_values(ast: &Node, iv: &[u8]) -> (Vec<String>, Vec<String>, Vec<Vec<String>>) {

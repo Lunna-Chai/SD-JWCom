@@ -1,6 +1,6 @@
 //! json_tests: helpers and tests for building sample JSON payloads
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Build a sample "personal info" JSON payload.
 ///
@@ -33,7 +33,8 @@ pub fn sample_person_simple_json() -> Value {
 }
 /// Pretty-printed JSON string of the sample personal info payload
 pub fn sample_person_json_string() -> String {
-    serde_json::to_string_pretty(&sample_person_simple_json()).expect("serialize sample person json")
+    serde_json::to_string_pretty(&sample_person_simple_json())
+        .expect("serialize sample person json")
 }
 
 /// Build a richer sample JSON for a "personal detailed asset proof (bank)" scenario.
@@ -174,21 +175,20 @@ pub fn sample_person_asset_proof_complex_json() -> Value {
     })
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use json_commit::ast::Node;
-    use json_commit::commit::path_tree;
-    use json_commit::commit::generator::GeneratorBuilder;
     use json_commit::commit::commitment::Commitment;
+    use json_commit::commit::generator::GeneratorBuilder;
+    use json_commit::commit::path_tree;
     use json_commit::proof::{Prover, Verifier};
-    use std::time::Instant; 
+    use std::time::Instant;
 
     #[test]
     fn test_simple_json_path_tree_to_proof() {
         println!("==== Simple JSON Proof Benchmarks ====");
-        
+
         let total_start = Instant::now();
 
         // 1. AST parsing
@@ -201,7 +201,10 @@ mod tests {
         let step_start = Instant::now();
         let iv = b"test_init_vector";
         let (hash_strings, values, readable_paths) = path_tree::extract_paths_and_values(&ast, iv);
-        println!("2. Path-Tree & Hashes Extraction Time: {:?}", step_start.elapsed());
+        println!(
+            "2. Path-Tree & Hashes Extraction Time: {:?}",
+            step_start.elapsed()
+        );
         for (i, h) in hash_strings.iter().enumerate() {
             println!("   Path [{}]: {}", i, h);
         }
@@ -218,22 +221,28 @@ mod tests {
 
         // 4. Compute Pedersen Commitment
         let step_start = Instant::now();
-        let (commitment, z) = Commitment::compute_vector_commitment(&generators, &values)
+        let opening = Commitment::compute_vector_commitment_with_opening(&generators, values)
             .expect("Failed to compute vector commitment");
+        let commitment = opening.commitment();
         println!("4. Vector Commitment Time: {:?}", step_start.elapsed());
         println!("   Commitment point: {:?}", commitment.compress());
-        println!("   Blinding factor z: {:?}", z);
+        println!("   Blinding factor z: {:?}", opening.z());
 
         // 5. Generate Zero-Knowledge Proof
         let step_start = Instant::now();
-        let mut prover = Prover::new(generators.clone(), values.clone(), hash_strings.clone(), readable_paths.clone(), commitment, z);
-        let mut verifier = Verifier::new(commitment);
+        let mut prover = Prover::from_opening(
+            generators.clone(),
+            hash_strings.clone(),
+            readable_paths.clone(),
+            opening,
+        );
+        let mut verifier = Verifier::new(commitment, generators.clone());
         let sc_indices = vec![0, 2, 3]; // Select attributes to disclose
         println!("   Disclosed attributes indices: {:?}", sc_indices);
 
-        
         let (sc_indices_tmp, challenge_k) = verifier.select_index(sc_indices.clone());
-        let (beta, _s, _e, _e1, c_r, opened_items) = prover.prove(&sc_indices_tmp, challenge_k)
+        let (proof, disclosed_values) = prover
+            .prove(&sc_indices_tmp, challenge_k)
             .expect("Failed to generate proof");
         let gen_time = step_start.elapsed(); // <--- CAPTURE ACCURATE TIME HERE
         // [Omitted printing of beta and each opened_item to avoid standard output blocking and `.compress()` overhead from polluting the benchmark time]
@@ -241,20 +250,32 @@ mod tests {
 
         // 6. Verify Proof
         let step_start = Instant::now();
-        let valid = verifier.verify(beta, _s, _e, _e1, c_r, &opened_items).expect("Verification logic error");
+        let valid = verifier
+            .verify(&proof, &disclosed_values)
+            .expect("Verification logic error");
         let verify_time = step_start.elapsed();
         let total_time_pure = total_start.elapsed(); // <--- CAPTURE PURE TOTAL TIME HERE BEFORE PRINTS
 
         println!("6. Proof Verification Time: {:?}", verify_time);
-        println!(">> Total Crypto Execution Time (without trailing prints): {:?}", total_time_pure);
+        println!(
+            ">> Total Crypto Execution Time (without trailing prints): {:?}",
+            total_time_pure
+        );
         assert!(valid, "Proof verification failed!");
+
+        let mut tampered_proof = proof.clone();
+        tampered_proof.4[0].1 += curve25519_dalek::scalar::Scalar::ONE;
+        let tampered_valid = verifier
+            .verify(&tampered_proof, &disclosed_values)
+            .expect("Tampered proof verification logic error");
+        assert!(!tampered_valid, "Tampered hidden response was accepted");
         println!("==== Simple JSON Proof Benchmarks Completed ====\n");
     }
 
     #[test]
     fn test_complex_json_path_tree_to_proof() {
         println!("==== Complex JSON (Asset Proof) Benchmarks ====");
-        
+
         let total_start = Instant::now();
 
         // 1. AST parsing
@@ -267,7 +288,10 @@ mod tests {
         let step_start = Instant::now();
         let iv = b"test_init_vector";
         let (hash_strings, values, readable_paths) = path_tree::extract_paths_and_values(&ast, iv);
-        println!("2. Path-Tree & Hashes Extraction Time: {:?}", step_start.elapsed());
+        println!(
+            "2. Path-Tree & Hashes Extraction Time: {:?}",
+            step_start.elapsed()
+        );
         for (i, h) in hash_strings.iter().enumerate() {
             println!("   Path [{}]: {}", i, h);
         }
@@ -276,7 +300,11 @@ mod tests {
         let step_start = Instant::now();
         let generators = GeneratorBuilder::build_from_hashes(&hash_strings)
             .expect("Failed to build generators from hashes");
-        println!("3. Curve Generators Build Time ({:?} items): {:?}", generators.len(), step_start.elapsed());
+        println!(
+            "3. Curve Generators Build Time ({:?} items): {:?}",
+            generators.len(),
+            step_start.elapsed()
+        );
         for (i, g) in generators.iter().enumerate() {
             let affine = g.compress();
             println!("   Generator [{}]: {:?}", i, affine);
@@ -284,61 +312,78 @@ mod tests {
 
         // 4. Compute Pedersen Commitment
         let step_start = Instant::now();
-        let (commitment, z) = Commitment::compute_vector_commitment(&generators, &values)
+        let opening = Commitment::compute_vector_commitment_with_opening(&generators, values)
             .expect("Failed to compute vector commitment");
+        let commitment = opening.commitment();
         println!("4. Vector Commitment Time: {:?}", step_start.elapsed());
         println!("   Commitment point: {:?}", commitment.compress());
-        println!("   Blinding factor z: {:?}", z);
+        println!("   Blinding factor z: {:?}", opening.z());
 
         // 5. Generate Zero-Knowledge Proof
         let step_start = Instant::now();
-        let mut prover = Prover::new(generators.clone(), values.clone(), hash_strings.clone(), readable_paths.clone(), commitment, z);
-        let mut verifier = Verifier::new(commitment);
+        let mut prover = Prover::from_opening(
+            generators.clone(),
+            hash_strings.clone(),
+            readable_paths.clone(),
+            opening,
+        );
+        let mut verifier = Verifier::new(commitment, generators.clone());
         let sc_indices: Vec<usize> = (0..100).collect(); // For complex proofs, selectively disclose 100 attributes
         println!("   Disclosed attributes indices: {:?}", sc_indices);
 
-        
         let (sc_indices_tmp, challenge_k) = verifier.select_index(sc_indices.clone());
-        let (beta, _s, _e, _e1, c_r, opened_items) = prover.prove(&sc_indices_tmp, challenge_k)
+        let (proof, disclosed_values) = prover
+            .prove(&sc_indices_tmp, challenge_k)
             .expect("Failed to generate proof");
         let gen_time = step_start.elapsed(); // <--- CAPTURE ACCURATE TIME HERE
         // [Omitted printing of beta and each opened_item to avoid standard output blocking and `.compress()` overhead from polluting the benchmark time]
-        println!("5. Proof Generation Time (Disclosing {:?} items): {:?}", opened_items.len(), step_start.elapsed());
-        println!("   >> Proof: {:?}", beta);
+        println!(
+            "5. Proof Generation Time (Disclosing {:?} items): {:?}",
+            disclosed_values.len(),
+            step_start.elapsed()
+        );
+        println!("   >> Proof: {:?}", proof.0);
 
         // 5.5 Calculate and print proof size
-        let mut size_bytes = 32 * 5; // beta, s, e, e1, c_r occupy space (each 32 bytes, Ristretto255 compressed format)
-        for (_idx, _v_node, _path_hash, readable_path, _g_node) in &opened_items {
-            for p in readable_path {
-                size_bytes += p.len();
-            }
+        let mut size_bytes = 32 * (4 + proof.4.len());
+        for (_idx, path) in &proof.5 {
+            size_bytes += path.iter().map(String::len).sum::<usize>();
         }
-        println!("   >> Proof Size: {} bytes (approx {:.2} KB)", size_bytes, size_bytes as f64 / 1024.0);
+        println!(
+            "   >> Proof Size: {} bytes (approx {:.2} KB)",
+            size_bytes,
+            size_bytes as f64 / 1024.0
+        );
 
         // 6. Verify Proof
         let step_start = Instant::now();
-        let valid = verifier.verify(beta, _s, _e, _e1, c_r, &opened_items).expect("Verification logic error");
+        let valid = verifier
+            .verify(&proof, &disclosed_values)
+            .expect("Verification logic error");
         let verify_time = step_start.elapsed();
         let total_time_pure = total_start.elapsed(); // <--- CAPTURE PURE TOTAL TIME HERE BEFORE PRINTS
 
         println!("6. Proof Verification Time: {:?}", verify_time);
-        println!(">> Total Crypto Execution Time (without trailing prints): {:?}", total_time_pure);
+        println!(
+            ">> Total Crypto Execution Time (without trailing prints): {:?}",
+            total_time_pure
+        );
         assert!(valid, "Proof verification failed!");
         println!("==== Complex JSON Benchmarks Completed ====\n");
     }
 
     #[test]
     fn test_scaling_benchmarks() {
-        use std::time::Instant;
         use json_commit::ast::Node;
         use json_commit::commit::{commitment::Commitment, generator::GeneratorBuilder, path_tree};
         use std::collections::HashMap;
-        
+        use std::time::Instant;
+
         println!("==== Scaling Benchmarks Start ====");
-        
+
         let sizes = vec![0, 50, 100, 150, 200, 300, 400, 500];
         let depths = vec![2, 3, 5, 10];
-        
+
         // 1. WARM UP phase: Wake up CPU frequency and preheat the system allocator
         println!("Warming up CPU and allocator...");
         for _ in 0..5 {
@@ -351,49 +396,58 @@ mod tests {
             let generators = GeneratorBuilder::build_from_hashes(&hash_strings).unwrap();
             let _ = Commitment::compute_vector_commitment(&generators, &values).unwrap();
         }
-        
+
         // 2. Multi-epoch sampling: Multiple rounds of sampling to smooth out random fluctuations
         let epochs = 5;
         let mut results: HashMap<(i32, usize), Vec<f64>> = HashMap::new();
-        
+
         for _epoch in 0..epochs {
             for size in &sizes {
                 for depth in &depths {
                     let mut current_val = serde_json::Value::Object(serde_json::Map::new());
                     if let serde_json::Value::Object(ref mut map) = current_val {
                         for i in 0..*size {
-                            map.insert(format!("attr_{}", i), serde_json::json!(format!("val_{}", i)));
+                            map.insert(
+                                format!("attr_{}", i),
+                                serde_json::json!(format!("val_{}", i)),
+                            );
                         }
                     }
-                    
+
                     for d in 0..(*depth - 1) {
                         let mut wrapper = serde_json::Map::new();
                         wrapper.insert(format!("level_{}", depth - d), current_val);
                         current_val = serde_json::Value::Object(wrapper);
                     }
-                    
+
                     // Start timing from JSON parsing (AST construction), including path extraction, generator creation, and vector commitment computation
                     let start = Instant::now();
                     let ast = Node::from_value(current_val);
                     let iv = b"benchmark_iv";
                     let (hash_strings, values, _) = path_tree::extract_paths_and_values(&ast, iv);
-                    
+
                     let generators = GeneratorBuilder::build_from_hashes(&hash_strings).unwrap();
-                    let (_commitment, _z) = Commitment::compute_vector_commitment(&generators, &values).unwrap();
+                    let (_commitment, _z) =
+                        Commitment::compute_vector_commitment(&generators, &values).unwrap();
                     let total_time = start.elapsed().as_secs_f64() * 1000.0;
-                    
-                    results.entry((*depth, *size)).or_insert_with(Vec::new).push(total_time);
+
+                    results
+                        .entry((*depth, *size))
+                        .or_insert_with(Vec::new)
+                        .push(total_time);
                 }
             }
         }
-        
+
         // 3. Print Averaged Results
         for depth in &depths {
             for size in &sizes {
                 let times = results.get(&(*depth, *size)).unwrap();
                 // Exclude two extreme values (optional), or directly average
-                let mut t = times.clone(); t.sort_by(|a, b| a.partial_cmp(b).unwrap()); let avg = t[t.len() / 2];
-                
+                let mut t = times.clone();
+                t.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                let avg = t[t.len() / 2];
+
                 println!("BENCHMARK_CSV:{},{},{}", depth, size, avg);
             }
         }
@@ -401,18 +455,18 @@ mod tests {
 
     #[test]
     fn test_verify_benchmarks() {
-        use std::time::Instant;
         use json_commit::ast::Node;
         use json_commit::commit::{commitment::Commitment, generator::GeneratorBuilder, path_tree};
         use json_commit::proof::{Prover, Verifier};
         use std::collections::HashMap;
-        
+        use std::time::Instant;
+
         println!("==== Verification Benchmarks Start ====");
-        
+
         let total_size = 200;
         let opened_sizes = vec![0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200];
         let depths = vec![2, 3, 5, 10];
-        
+
         println!("Warming up CPU...");
         for _ in 0..5 {
             let mut wrapper = serde_json::Map::new();
@@ -422,67 +476,88 @@ mod tests {
             let ast = Node::from_value(serde_json::Value::Object(wrapper));
             let (hash_strings, values, readable) = path_tree::extract_paths_and_values(&ast, b"iv");
             let generators = GeneratorBuilder::build_from_hashes(&hash_strings).unwrap();
-            let (c, z) = Commitment::compute_vector_commitment(&generators, &values).unwrap();
-            let mut prover = Prover::new(generators, values, hash_strings, readable, c, z);
-            let mut verifier = Verifier::new(c);
-            
+            let opening =
+                Commitment::compute_vector_commitment_with_opening(&generators, values).unwrap();
+            let c = opening.commitment();
+            let mut verifier = Verifier::new(c, generators.clone());
+            let mut prover = Prover::from_opening(generators, hash_strings, readable, opening);
+
             let (sc_indices_tmp, challenge_k) = verifier.select_index(vec![0, 1, 2]);
-            let (beta, _s, _e, _e1, c_r, opened) = prover.prove(&sc_indices_tmp, challenge_k).unwrap();
-            let _ = verifier.verify(beta, _s, _e, _e1, c_r, &opened).unwrap();
+            let (proof, disclosed_values) = prover.prove(&sc_indices_tmp, challenge_k).unwrap();
+            let _ = verifier.verify(&proof, &disclosed_values).unwrap();
         }
-        
+
         let epochs = 5;
         let mut results: HashMap<(i32, usize), Vec<f64>> = HashMap::new();
-        
+
         for _epoch in 0..epochs {
             for opened_size in &opened_sizes {
                 for depth in &depths {
                     let mut current_val = serde_json::Value::Object(serde_json::Map::new());
                     if let serde_json::Value::Object(ref mut map) = current_val {
                         for i in 0..total_size {
-                            map.insert(format!("attr_{}", i), serde_json::json!(format!("val_{}", i)));
+                            map.insert(
+                                format!("attr_{}", i),
+                                serde_json::json!(format!("val_{}", i)),
+                            );
                         }
                     }
-                    
+
                     for d in 0..(*depth - 1) {
                         let mut wrapper = serde_json::Map::new();
                         wrapper.insert(format!("level_{}", depth - d), current_val);
                         current_val = serde_json::Value::Object(wrapper);
                     }
-                    
+
                     let ast = Node::from_value(current_val);
                     let iv = b"benchmark_iv";
-                    let (hash_strings, values, readable) = path_tree::extract_paths_and_values(&ast, iv);
+                    let (hash_strings, values, readable) =
+                        path_tree::extract_paths_and_values(&ast, iv);
                     let generators = GeneratorBuilder::build_from_hashes(&hash_strings).unwrap();
-                    let (commitment, z) = Commitment::compute_vector_commitment(&generators, &values).unwrap();
-                    
-                    let mut prover = Prover::new(generators.clone(), values.clone(), hash_strings.clone(), readable.clone(), commitment, z);
-                    let mut verifier = Verifier::new(commitment);
-                    
+                    let opening =
+                        Commitment::compute_vector_commitment_with_opening(&generators, values)
+                            .unwrap();
+                    let commitment = opening.commitment();
+
+                    let mut prover = Prover::from_opening(
+                        generators.clone(),
+                        hash_strings.clone(),
+                        readable.clone(),
+                        opening,
+                    );
+                    let mut verifier = Verifier::new(commitment, generators.clone());
+
                     let sc_indices: Vec<usize> = (0..*opened_size).collect();
-                    
+
                     let (sc_indices_tmp, challenge_k) = verifier.select_index(sc_indices.clone());
-                    let (beta, _s, _e, _e1, c_r, opened_items) = prover.prove(&sc_indices_tmp, challenge_k).unwrap();
-                    
+                    let (proof, disclosed_values) =
+                        prover.prove(&sc_indices_tmp, challenge_k).unwrap();
+
                     let inner_iters = 10;
                     let start = Instant::now();
                     let mut valid = true;
                     for _ in 0..inner_iters {
-                        valid = verifier.verify(beta, _s, _e, _e1, c_r, &opened_items).unwrap();
+                        valid = verifier.verify(&proof, &disclosed_values).unwrap();
                     }
-                    let verify_time = (start.elapsed().as_secs_f64() * 1000.0) / (inner_iters as f64);
+                    let verify_time =
+                        (start.elapsed().as_secs_f64() * 1000.0) / (inner_iters as f64);
                     assert!(valid);
-                    
-                    results.entry((*depth, *opened_size)).or_insert_with(Vec::new).push(verify_time);
+
+                    results
+                        .entry((*depth, *opened_size))
+                        .or_insert_with(Vec::new)
+                        .push(verify_time);
                 }
             }
         }
-        
+
         for depth in &depths {
             for opened_size in &opened_sizes {
                 let times = results.get(&(*depth, *opened_size)).unwrap();
-                let mut t = times.clone(); t.sort_by(|a, b| a.partial_cmp(b).unwrap()); let avg = t[t.len() / 2];
-                
+                let mut t = times.clone();
+                t.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                let avg = t[t.len() / 2];
+
                 println!("VERIFY_BENCHMARK_CSV:{},{},{}", depth, opened_size, avg);
             }
         }
@@ -493,49 +568,59 @@ mod tests {
         use json_commit::ast::Node;
         use json_commit::commit::{commitment::Commitment, generator::GeneratorBuilder, path_tree};
         use json_commit::proof::{Prover, Verifier};
-        
+
         println!("==== Proof Size Benchmarks Start ====");
-        
+
         let total_size = 200;
         let opened_sizes = vec![0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200];
         let depths = vec![2, 3, 5, 10];
-        
+
         for opened_size in &opened_sizes {
             for depth in &depths {
                 let mut current_val = serde_json::Value::Object(serde_json::Map::new());
                 if let serde_json::Value::Object(ref mut map) = current_val {
                     for i in 0..total_size {
-                        map.insert(format!("attr_{}", i), serde_json::json!(format!("val_{}", i)));
+                        map.insert(
+                            format!("attr_{}", i),
+                            serde_json::json!(format!("val_{}", i)),
+                        );
                     }
                 }
-                
+
                 for d in 0..(*depth - 1) {
                     let mut wrapper = serde_json::Map::new();
                     wrapper.insert(format!("level_{}", depth - d), current_val);
                     current_val = serde_json::Value::Object(wrapper);
                 }
-                
+
                 let ast = Node::from_value(current_val);
                 let iv = b"benchmark_iv";
-                let (hash_strings, values, readable) = path_tree::extract_paths_and_values(&ast, iv);
+                let (hash_strings, values, readable) =
+                    path_tree::extract_paths_and_values(&ast, iv);
                 let generators = GeneratorBuilder::build_from_hashes(&hash_strings).unwrap();
-                let (c, z) = Commitment::compute_vector_commitment(&generators, &values).unwrap();
-                
+                let opening =
+                    Commitment::compute_vector_commitment_with_opening(&generators, values)
+                        .unwrap();
+                let c = opening.commitment();
+
                 let sc_indices: Vec<usize> = (0..*opened_size).collect();
-                let mut prover = Prover::new(generators, values, hash_strings, readable, c, z);
-                let mut verifier = Verifier::new(c);
-                
+                let mut verifier = Verifier::new(c, generators.clone());
+                let mut prover = Prover::from_opening(generators, hash_strings, readable, opening);
+
                 let (sc_indices_tmp, challenge_k) = verifier.select_index(sc_indices.clone());
-                let (_beta, _s, _e, _e1, c_r, opened) = prover.prove(&sc_indices_tmp, challenge_k).unwrap();
-                
-                // Proof size calculation: beta, s, e, e1, c_r (each 32 bytes, Ristretto255 compressed), plus paths.
-                let mut size_bytes = 32 * 5 ; // beta, s, e, e1, c_r points
-                for (_idx, _v_node, _path_hash, readable_path, _g_node) in &opened {
-                    for p in readable_path {
-                        size_bytes += p.len();
-                    }
+                let (proof, disclosed_values) =
+                    prover.prove(&sc_indices_tmp, challenge_k).unwrap();
+
+                // Proof scalars, disclosed paths, and separately transmitted disclosed values.
+                let mut size_bytes = 32 * (4 + proof.4.len());
+                for (_idx, path) in &proof.5 {
+                    size_bytes += path.iter().map(String::len).sum::<usize>();
                 }
-                
+                size_bytes += disclosed_values
+                    .iter()
+                    .map(|(_, value)| value.len())
+                    .sum::<usize>();
+
                 println!("PROOF_SIZE_CSV:{},{},{}", depth, opened_size, size_bytes);
             }
         }
@@ -543,143 +628,173 @@ mod tests {
 
     #[test]
     fn test_proof_gen_benchmarks() {
-        use std::time::Instant;
         use json_commit::ast::Node;
         use json_commit::commit::{commitment::Commitment, generator::GeneratorBuilder, path_tree};
         use json_commit::proof::{Prover, Verifier};
-        
+        use std::time::Instant;
+
         println!("==== Proof Generation Benchmarks Start ====");
-        
+
         let total_size = 200;
         let opened_sizes = vec![0, 20, 40, 60, 80, 100];
-        
+
         let mut wrapper = serde_json::Map::new();
         for i in 0..total_size {
-            wrapper.insert(format!("attr_{}", i), serde_json::json!(format!("val_{}", i)));
+            wrapper.insert(
+                format!("attr_{}", i),
+                serde_json::json!(format!("val_{}", i)),
+            );
         }
         let ast = Node::from_value(serde_json::Value::Object(wrapper));
-        let (hash_strings, values, readable) = path_tree::extract_paths_and_values(&ast, b"benchmark_iv");
+        let (hash_strings, values, readable) =
+            path_tree::extract_paths_and_values(&ast, b"benchmark_iv");
         let generators = GeneratorBuilder::build_from_hashes(&hash_strings).unwrap();
-        let (commitment, z) = Commitment::compute_vector_commitment(&generators, &values).unwrap();
-        
-        let epochs = 1000;
+        let opening =
+            Commitment::compute_vector_commitment_with_opening(&generators, values).unwrap();
+        let commitment = opening.commitment();
+
+        let epochs = 100;
         let warmup_iters = 50;
-        
+
         for opened_size in &opened_sizes {
             let sc_indices: Vec<usize> = (0..*opened_size).collect();
-            
+
             // Warm-up phase (heavier to stabilize CPU frequency & caches)
             for _ in 0..warmup_iters {
-                let mut prover_w = Prover::new(generators.clone(), values.clone(), hash_strings.clone(), readable.clone(), commitment, z.clone());
-                let mut verifier_w = Verifier::new(commitment);
-                
+                let mut prover_w = Prover::from_opening(
+                    generators.clone(),
+                    hash_strings.clone(),
+                    readable.clone(),
+                    opening.clone(),
+                );
+                let mut verifier_w = Verifier::new(commitment, generators.clone());
+
                 let (sc_indices_tmp_w, challenge_k_w) = verifier_w.select_index(sc_indices.clone());
                 let _ = prover_w.prove(&sc_indices_tmp_w, challenge_k_w).unwrap();
             }
-            
+
             let mut samples: Vec<f64> = Vec::with_capacity(epochs);
             for _ in 0..epochs {
                 // Testing ONLY the proof building operations
-                let mut prover = Prover::new(generators.clone(), values.clone(), hash_strings.clone(), readable.clone(), commitment, z.clone());
-                let mut verifier = Verifier::new(commitment);
-                
-                let start = Instant::now();
-                
+                let mut prover = Prover::from_opening(
+                    generators.clone(),
+                    hash_strings.clone(),
+                    readable.clone(),
+                    opening.clone(),
+                );
+                let mut verifier = Verifier::new(commitment, generators.clone());
+
                 let (sc_indices_tmp, challenge_k) = verifier.select_index(sc_indices.clone());
+                let start = Instant::now();
                 let _ = prover.prove(&sc_indices_tmp, challenge_k).unwrap();
                 samples.push(start.elapsed().as_secs_f64() * 1000.0);
             }
-            
+
             samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            let p1 = samples[samples.len() / 100];
-            println!("PROOF_GEN_CSV:{},{}", opened_size, p1);
+            let median = samples[samples.len() / 2];
+            println!("PROOF_GEN_CSV:{},{}", opened_size, median);
         }
     }
 
     #[test]
     fn test_sdjwt_proof_gen_benchmarks() {
-        use std::time::Instant;
-        use sd_jwt_rs::{SDJWTIssuer, SDJWTHolder, ClaimsForSelectiveDisclosureStrategy, SDJWTSerializationFormat};
         use jsonwebtoken::EncodingKey;
-        use serde_json::{json, Map, Value};
-        
+        use sd_jwt_rs::{
+            ClaimsForSelectiveDisclosureStrategy, SDJWTHolder, SDJWTIssuer,
+            SDJWTSerializationFormat,
+        };
+        use serde_json::{Map, Value, json};
+        use std::time::Instant;
+
         println!("==== SD-JWT Proof Generation Benchmarks Start ====");
-        
+
         // use the same test parameters as our scheme: 100 attributes, disclosure count from 0 to 100
         let total_size = 200;
         let opened_sizes: Vec<usize> = vec![0, 20, 40, 60, 80, 100];
-        
+
         // sd-jwt-rust internal test EC private key
         const PRIVATE_ISSUER_PEM: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgUr2bNKuBPOrAaxsR\nnbSH6hIhmNTxSGXshDSUD1a1y7ihRANCAARvbx3gzBkyPDz7TQIbjF+ef1IsxUwz\nX1KWpmlVv+421F7+c1sLqGk4HUuoVeN8iOoAcE547pJhUEJyf5Asc6pP\n-----END PRIVATE KEY-----\n";
-        
+
         // Construct the test payload identical to our scheme
         let mut user_claims_map = Map::new();
-        user_claims_map.insert("iss".to_string(), Value::String("https://example.com/issuer".to_string()));
+        user_claims_map.insert(
+            "iss".to_string(),
+            Value::String("https://example.com/issuer".to_string()),
+        );
         user_claims_map.insert("iat".to_string(), json!(1683000000));
         user_claims_map.insert("exp".to_string(), json!(1883000000));
         for i in 0..total_size {
             user_claims_map.insert(format!("attr_{}", i), Value::String(format!("val_{}", i)));
         }
         let user_claims = Value::Object(user_claims_map.clone());
-        
+
         // Issuer first issues an SD-JWT containing all selectively disclosable fields (this part is not timed, corresponding to our scheme's pre-commit work)
         let issuer_key = EncodingKey::from_ec_pem(PRIVATE_ISSUER_PEM.as_bytes()).unwrap();
         let mut issuer = SDJWTIssuer::new(issuer_key, None);
-        let sd_jwt = issuer.issue_sd_jwt(
-            user_claims.clone(),
-            ClaimsForSelectiveDisclosureStrategy::AllLevels,
-            None,
-            false,
-            SDJWTSerializationFormat::Compact,
-        ).unwrap();
-        
-        let epochs = 1000;
-        
+        let sd_jwt = issuer
+            .issue_sd_jwt(
+                user_claims.clone(),
+                ClaimsForSelectiveDisclosureStrategy::AllLevels,
+                None,
+                false,
+                SDJWTSerializationFormat::Compact,
+            )
+            .unwrap();
+
+        let epochs = 100;
+
         for opened_size in &opened_sizes {
             // Construct the fields to be disclosed: the first opened_size attributes
             let mut claims_to_disclose = Map::new();
             for i in 0..*opened_size {
-                claims_to_disclose.insert(format!("attr_{}", i), Value::String(format!("val_{}", i)));
+                claims_to_disclose
+                    .insert(format!("attr_{}", i), Value::String(format!("val_{}", i)));
             }
-            
+
             // Warm-up phase (heavier)
             for _ in 0..50 {
-                let mut holder = SDJWTHolder::new(sd_jwt.clone(), SDJWTSerializationFormat::Compact).unwrap();
-                let _ = holder.create_presentation(claims_to_disclose.clone(), None, None, None, None).unwrap();
+                let mut holder =
+                    SDJWTHolder::new(sd_jwt.clone(), SDJWTSerializationFormat::Compact).unwrap();
+                let _ = holder
+                    .create_presentation(claims_to_disclose.clone(), None, None, None, None)
+                    .unwrap();
             }
-            
+
             let mut samples: Vec<f64> = Vec::with_capacity(epochs);
             for _ in 0..epochs {
                 // Only measure the time for the Holder to generate the Presentation in the SD-JWT (corresponding to our scheme's prover.prove)
-                let mut holder = SDJWTHolder::new(sd_jwt.clone(), SDJWTSerializationFormat::Compact).unwrap();
+                let mut holder =
+                    SDJWTHolder::new(sd_jwt.clone(), SDJWTSerializationFormat::Compact).unwrap();
                 let start = Instant::now();
-                let _ = holder.create_presentation(claims_to_disclose.clone(), None, None, None, None).unwrap();
+                let _ = holder
+                    .create_presentation(claims_to_disclose.clone(), None, None, None, None)
+                    .unwrap();
                 samples.push(start.elapsed().as_secs_f64() * 1000.0);
             }
-            
 
             samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            let p1 = samples[samples.len() / 100];
-            let mut holder2 = SDJWTHolder::new(sd_jwt.clone(), SDJWTSerializationFormat::Compact).unwrap();
-            let presentation_size = holder2.create_presentation(claims_to_disclose.clone(), None, None, None, None).unwrap().len();
+            let median = samples[samples.len() / 2];
+            let mut holder2 =
+                SDJWTHolder::new(sd_jwt.clone(), SDJWTSerializationFormat::Compact).unwrap();
+            let presentation_size = holder2
+                .create_presentation(claims_to_disclose.clone(), None, None, None, None)
+                .unwrap()
+                .len();
             println!("SDJWT_PROOF_SIZE_CSV:{},{}", opened_size, presentation_size);
-            println!("SDJWT_PROOF_GEN_CSV:{},{}", opened_size, p1);
-
+            println!("SDJWT_PROOF_GEN_CSV:{},{}", opened_size, median);
         }
     }
 
     #[test]
     fn test_bbs_proof_gen_benchmarks() {
-        use std::time::Instant;
         use pairing_crypto::bbs::{
+            BbsProofGenRequest, BbsProofGenRevealMessageRequest, BbsSignRequest,
             ciphersuites::{
                 bls12_381::KeyPair,
                 bls12_381_g1_sha_256::{proof_gen, sign},
             },
-            BbsProofGenRequest,
-            BbsProofGenRevealMessageRequest,
-            BbsSignRequest,
         };
+        use std::time::Instant;
 
         println!("==== BBS (pairing_crypto) Proof Generation Benchmarks Start ====");
 
@@ -687,8 +802,7 @@ mod tests {
         let total_size: usize = 200;
         let opened_sizes: Vec<usize> = vec![0, 20, 40, 60, 80, 100];
 
-        const IKM: &[u8; 49] =
-            b"only_for_example_not_A_random_seed_at_Allllllllll";
+        const IKM: &[u8; 49] = b"only_for_example_not_A_random_seed_at_Allllllllll";
         const KEY_INFO: &[u8; 16] = b"example-key-info";
         let header: &[u8] = b"example-header";
         let presentation_header: &[u8] = b"example-presentation-header";
@@ -697,8 +811,7 @@ mod tests {
         let message_strings: Vec<String> = (0..total_size)
             .map(|i| format!("attr_{}=val_{}", i, i))
             .collect();
-        let messages: Vec<&[u8]> =
-            message_strings.iter().map(|s| s.as_bytes()).collect();
+        let messages: Vec<&[u8]> = message_strings.iter().map(|s| s.as_bytes()).collect();
 
         // Generate key pair (not timed, corresponds to issuer's setup phase)
         let (secret_key, public_key) = KeyPair::new(IKM, KEY_INFO)
@@ -714,19 +827,18 @@ mod tests {
         })
         .expect("BBS sign failed");
 
-        let epochs = 1;
+        let epochs = 100;
 
         for opened_size in &opened_sizes {
             // The first opened_size messages are disclosed, the rest are hidden
-            let proof_messages: Vec<BbsProofGenRevealMessageRequest<&[u8]>> =
-                messages
-                    .iter()
-                    .enumerate()
-                    .map(|(i, m)| BbsProofGenRevealMessageRequest {
-                        reveal: i < *opened_size,
-                        value: *m,
-                    })
-                    .collect();
+            let proof_messages: Vec<BbsProofGenRevealMessageRequest<&[u8]>> = messages
+                .iter()
+                .enumerate()
+                .map(|(i, m)| BbsProofGenRevealMessageRequest {
+                    reveal: i < *opened_size,
+                    value: *m,
+                })
+                .collect();
 
             // warm-up (heavier)
             for _ in 0..50 {
@@ -756,9 +868,8 @@ mod tests {
                 samples.push(start.elapsed().as_secs_f64() * 1000.0);
             }
 
-
             samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            let p1 = samples[samples.len() / 100];
+            let median = samples[samples.len() / 2];
             let proof_size = proof_gen(&BbsProofGenRequest {
                 public_key: &public_key,
                 header: Some(header),
@@ -766,81 +877,103 @@ mod tests {
                 messages: Some(proof_messages.as_slice()),
                 signature: &signature,
                 verify_signature: Some(false),
-            }).unwrap().len();
+            })
+            .unwrap()
+            .len()
+                + messages
+                    .iter()
+                    .take(*opened_size)
+                    .map(|message| message.len())
+                    .sum::<usize>();
             println!("BBS_PROOF_SIZE_CSV:{},{}", opened_size, proof_size);
-            println!("BBS_PROOF_GEN_CSV:{},{}", opened_size, p1);
-
+            println!("BBS_PROOF_GEN_CSV:{},{}", opened_size, median);
         }
     }
 
     // Verification benchmarks — 3 schemes, total_size = 100, x = opened size
 
+    fn median_millis(samples: &mut [f64]) -> f64 {
+        samples.sort_unstable_by(|left, right| left.total_cmp(right));
+        let middle = samples.len() / 2;
+        if samples.len() % 2 == 0 {
+            (samples[middle - 1] + samples[middle]) / 2.0
+        } else {
+            samples[middle]
+        }
+    }
+
     #[test]
     fn test_our_verify_benchmarks() {
-        use std::time::Instant;
         use json_commit::ast::Node;
         use json_commit::commit::{commitment::Commitment, generator::GeneratorBuilder, path_tree};
         use json_commit::proof::{Prover, Verifier};
+        use std::time::Instant;
 
         println!("==== Our Scheme Verification Benchmarks Start ====");
 
         let total_size = 200;
         let opened_sizes: Vec<usize> = vec![0, 20, 40, 60, 80, 100];
         let epochs = 1000;
+        let warmup_iters = 50;
 
         // Construct a JSON with 100 attributes (flat, depth=2, consistent with proof_gen test)
         let mut wrapper = serde_json::Map::new();
         for i in 0..total_size {
-            wrapper.insert(format!("attr_{}", i), serde_json::json!(format!("val_{}", i)));
+            wrapper.insert(
+                format!("attr_{}", i),
+                serde_json::json!(format!("val_{}", i)),
+            );
         }
         let ast = Node::from_value(serde_json::Value::Object(wrapper));
         let iv = b"benchmark_iv";
         let (hash_strings, values, readable) = path_tree::extract_paths_and_values(&ast, iv);
         let generators = GeneratorBuilder::build_from_hashes(&hash_strings).unwrap();
-        let (commitment, z) = Commitment::compute_vector_commitment(&generators, &values).unwrap();
+        let opening =
+            Commitment::compute_vector_commitment_with_opening(&generators, values).unwrap();
+        let commitment = opening.commitment();
 
         for opened_size in &opened_sizes {
             let sc_indices: Vec<usize> = (0..*opened_size).collect();
 
             // Reconstruct prover/verifier each time, perform commit/challenge/prove outside of timing
-            let mut prover = Prover::new(
+            let mut prover = Prover::from_opening(
                 generators.clone(),
-                values.clone(),
                 hash_strings.clone(),
                 readable.clone(),
-                commitment,
-                z,
+                opening.clone(),
             );
-            let mut verifier = Verifier::new(commitment);
-            
+            let mut verifier = Verifier::new(commitment, generators.clone());
+
             let (sc_indices_tmp, challenge_k) = verifier.select_index(sc_indices.clone());
-            let (beta, _s, _e, _e1, c_r, opened_items) = prover.prove(&sc_indices_tmp, challenge_k).unwrap();
+            let (proof, disclosed_values) = prover.prove(&sc_indices_tmp, challenge_k).unwrap();
 
-            // warm-up
-            let _ = verifier.verify(beta, _s, _e, _e1, c_r, &opened_items).unwrap();
-
-            let mut total_time = 0.0;
-            for _ in 0..epochs {
-                let start = Instant::now();
-                let valid = verifier.verify(beta, _s, _e, _e1, c_r, &opened_items).unwrap();
-                total_time += start.elapsed().as_secs_f64() * 1000.0;
-                assert!(valid);
+            for _ in 0..warmup_iters {
+                std::hint::black_box(verifier.verify(&proof, &disclosed_values).unwrap());
             }
 
-            let avg_time = total_time / (epochs as f64);
-            println!("OUR_VERIFY_CSV:{},{}", opened_size, avg_time);
+            let mut samples = Vec::with_capacity(epochs);
+            for _ in 0..epochs {
+                let start = Instant::now();
+                let valid = verifier.verify(&proof, &disclosed_values).unwrap();
+                samples.push(start.elapsed().as_secs_f64() * 1000.0);
+                assert!(valid);
+                std::hint::black_box(valid);
+            }
+
+            let median_time = median_millis(&mut samples);
+            println!("OUR_VERIFY_CSV:{},{}", opened_size, median_time);
         }
     }
 
     #[test]
     fn test_sdjwt_verify_benchmarks() {
-        use std::time::Instant;
+        use jsonwebtoken::{DecodingKey, EncodingKey};
         use sd_jwt_rs::{
-            SDJWTIssuer, SDJWTHolder, SDJWTVerifier,
-            ClaimsForSelectiveDisclosureStrategy, SDJWTSerializationFormat,
+            ClaimsForSelectiveDisclosureStrategy, SDJWTHolder, SDJWTIssuer,
+            SDJWTSerializationFormat, SDJWTVerifier,
         };
-        use jsonwebtoken::{EncodingKey, DecodingKey};
-        use serde_json::{json, Map, Value};
+        use serde_json::{Map, Value, json};
+        use std::time::Instant;
 
         println!("==== SD-JWT Verification Benchmarks Start ====");
 
@@ -852,7 +985,10 @@ mod tests {
         const PUBLIC_ISSUER_PEM: &str = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEb28d4MwZMjw8+00CG4xfnn9SLMVM\nM19SlqZpVb/uNtRe/nNbC6hpOB1LqFXjfIjqAHBOeO6SYVBCcn+QLHOqTw==\n-----END PUBLIC KEY-----\n";
 
         let mut user_claims_map = Map::new();
-        user_claims_map.insert("iss".to_string(), Value::String("https://example.com/issuer".to_string()));
+        user_claims_map.insert(
+            "iss".to_string(),
+            Value::String("https://example.com/issuer".to_string()),
+        );
         user_claims_map.insert("iat".to_string(), json!(1683000000));
         user_claims_map.insert("exp".to_string(), json!(1883000000));
         for i in 0..total_size {
@@ -862,65 +998,80 @@ mod tests {
 
         let issuer_key = EncodingKey::from_ec_pem(PRIVATE_ISSUER_PEM.as_bytes()).unwrap();
         let mut issuer = SDJWTIssuer::new(issuer_key, None);
-        let sd_jwt = issuer.issue_sd_jwt(
-            user_claims,
-            ClaimsForSelectiveDisclosureStrategy::AllLevels,
-            None,
-            false,
-            SDJWTSerializationFormat::Compact,
-        ).unwrap();
+        let sd_jwt = issuer
+            .issue_sd_jwt(
+                user_claims,
+                ClaimsForSelectiveDisclosureStrategy::AllLevels,
+                None,
+                false,
+                SDJWTSerializationFormat::Compact,
+            )
+            .unwrap();
 
         let epochs = 1000;
+        let warmup_iters = 50;
 
         for opened_size in &opened_sizes {
             // Holder pre-generates the presentation (not timed)
             let mut claims_to_disclose = Map::new();
             for i in 0..*opened_size {
-                claims_to_disclose.insert(format!("attr_{}", i), Value::String(format!("val_{}", i)));
+                claims_to_disclose
+                    .insert(format!("attr_{}", i), Value::String(format!("val_{}", i)));
             }
-            let mut holder = SDJWTHolder::new(sd_jwt.clone(), SDJWTSerializationFormat::Compact).unwrap();
+            let mut holder =
+                SDJWTHolder::new(sd_jwt.clone(), SDJWTSerializationFormat::Compact).unwrap();
             let presentation = holder
                 .create_presentation(claims_to_disclose, None, None, None, None)
                 .unwrap();
 
-            // warm-up
-            let _ = SDJWTVerifier::new(
-                presentation.clone(),
-                Box::new(|_, _| DecodingKey::from_ec_pem(PUBLIC_ISSUER_PEM.as_bytes()).unwrap()),
-                None, None,
-                SDJWTSerializationFormat::Compact,
-            ).unwrap();
-
-            let mut total_time = 0.0;
-            for _ in 0..epochs {
-                let start = Instant::now();
-                let _ = SDJWTVerifier::new(
-                    presentation.clone(),
-                    Box::new(|_, _| DecodingKey::from_ec_pem(PUBLIC_ISSUER_PEM.as_bytes()).unwrap()),
-                    None, None,
-                    SDJWTSerializationFormat::Compact,
-                ).unwrap();
-                total_time += start.elapsed().as_secs_f64() * 1000.0;
+            for _ in 0..warmup_iters {
+                std::hint::black_box(
+                    SDJWTVerifier::new(
+                        presentation.clone(),
+                        Box::new(|_, _| {
+                            DecodingKey::from_ec_pem(PUBLIC_ISSUER_PEM.as_bytes()).unwrap()
+                        }),
+                        None,
+                        None,
+                        SDJWTSerializationFormat::Compact,
+                    )
+                    .unwrap(),
+                );
             }
 
-            let avg_time = total_time / (epochs as f64);
-            println!("SDJWT_VERIFY_CSV:{},{}", opened_size, avg_time);
+            let mut samples = Vec::with_capacity(epochs);
+            for _ in 0..epochs {
+                let start = Instant::now();
+                let verifier = SDJWTVerifier::new(
+                    presentation.clone(),
+                    Box::new(|_, _| {
+                        DecodingKey::from_ec_pem(PUBLIC_ISSUER_PEM.as_bytes()).unwrap()
+                    }),
+                    None,
+                    None,
+                    SDJWTSerializationFormat::Compact,
+                )
+                .unwrap();
+                samples.push(start.elapsed().as_secs_f64() * 1000.0);
+                std::hint::black_box(verifier);
+            }
+
+            let median_time = median_millis(&mut samples);
+            println!("SDJWT_VERIFY_CSV:{},{}", opened_size, median_time);
         }
     }
 
     #[test]
     fn test_bbs_verify_benchmarks() {
-        use std::time::Instant;
         use pairing_crypto::bbs::{
+            BbsProofGenRequest, BbsProofGenRevealMessageRequest, BbsProofVerifyRequest,
+            BbsSignRequest,
             ciphersuites::{
                 bls12_381::KeyPair,
                 bls12_381_g1_sha_256::{proof_gen, proof_verify, sign},
             },
-            BbsProofGenRequest,
-            BbsProofGenRevealMessageRequest,
-            BbsProofVerifyRequest,
-            BbsSignRequest,
         };
+        use std::time::Instant;
 
         println!("==== BBS (pairing_crypto) Verification Benchmarks Start ====");
 
@@ -928,8 +1079,7 @@ mod tests {
         let total_size: usize = 200;
         let opened_sizes: Vec<usize> = vec![0, 20, 40, 60, 80, 100];
 
-        const IKM: &[u8; 49] =
-            b"only_for_example_not_A_random_seed_at_Allllllllll";
+        const IKM: &[u8; 49] = b"only_for_example_not_A_random_seed_at_Allllllllll";
         const KEY_INFO: &[u8; 16] = b"example-key-info";
         let header: &[u8] = b"example-header";
         let presentation_header: &[u8] = b"example-presentation-header";
@@ -937,8 +1087,7 @@ mod tests {
         let message_strings: Vec<String> = (0..total_size)
             .map(|i| format!("attr_{}=val_{}", i, i))
             .collect();
-        let messages: Vec<&[u8]> =
-            message_strings.iter().map(|s| s.as_bytes()).collect();
+        let messages: Vec<&[u8]> = message_strings.iter().map(|s| s.as_bytes()).collect();
 
         let (secret_key, public_key) = KeyPair::new(IKM, KEY_INFO)
             .map(|kp| (kp.secret_key.to_bytes(), kp.public_key.to_octets()))
@@ -953,17 +1102,17 @@ mod tests {
         .expect("BBS sign failed");
 
         let epochs = 1000;
+        let warmup_iters = 50;
 
         for opened_size in &opened_sizes {
-            let proof_messages: Vec<BbsProofGenRevealMessageRequest<&[u8]>> =
-                messages
-                    .iter()
-                    .enumerate()
-                    .map(|(i, m)| BbsProofGenRevealMessageRequest {
-                        reveal: i < *opened_size,
-                        value: *m,
-                    })
-                    .collect();
+            let proof_messages: Vec<BbsProofGenRevealMessageRequest<&[u8]>> = messages
+                .iter()
+                .enumerate()
+                .map(|(i, m)| BbsProofGenRevealMessageRequest {
+                    reveal: i < *opened_size,
+                    value: *m,
+                })
+                .collect();
 
             // Pre-generate proof (not timed)
             let proof = proof_gen(&BbsProofGenRequest {
@@ -977,21 +1126,23 @@ mod tests {
             .expect("BBS proof_gen failed");
 
             // Construct verifier-side revealed messages: &[(usize, &[u8])]
-            let revealed: Vec<(usize, &[u8])> = (0..*opened_size)
-                .map(|i| (i, messages[i]))
-                .collect();
+            let revealed: Vec<(usize, &[u8])> =
+                (0..*opened_size).map(|i| (i, messages[i])).collect();
 
-            // warm-up
-            let _ = proof_verify(&BbsProofVerifyRequest {
-                public_key: &public_key,
-                header: Some(header),
-                presentation_header: Some(presentation_header),
-                proof: &proof,
-                messages: Some(revealed.as_slice()),
-            })
-            .expect("BBS proof_verify warm-up failed");
+            for _ in 0..warmup_iters {
+                std::hint::black_box(
+                    proof_verify(&BbsProofVerifyRequest {
+                        public_key: &public_key,
+                        header: Some(header),
+                        presentation_header: Some(presentation_header),
+                        proof: &proof,
+                        messages: Some(revealed.as_slice()),
+                    })
+                    .expect("BBS proof_verify warm-up failed"),
+                );
+            }
 
-            let mut total_time = 0.0;
+            let mut samples = Vec::with_capacity(epochs);
             for _ in 0..epochs {
                 let start = Instant::now();
                 let ok = proof_verify(&BbsProofVerifyRequest {
@@ -1002,27 +1153,27 @@ mod tests {
                     messages: Some(revealed.as_slice()),
                 })
                 .expect("BBS proof_verify failed");
-                total_time += start.elapsed().as_secs_f64() * 1000.0;
+                samples.push(start.elapsed().as_secs_f64() * 1000.0);
                 assert!(ok);
+                std::hint::black_box(ok);
             }
 
-            let avg_time = total_time / (epochs as f64);
-            println!("BBS_VERIFY_CSV:{},{}", opened_size, avg_time);
+            let median_time = median_millis(&mut samples);
+            println!("BBS_VERIFY_CSV:{},{}", opened_size, median_time);
         }
     }
 
     // Commit / Issuer-side benchmarks — SD-JWT (issue) and BBS (sign)
     // x = number of attributes (same axis as our scaling benchmark)
 
-
     #[test]
     fn test_sdjwt_commit_benchmarks() {
-        use std::time::Instant;
-        use sd_jwt_rs::{
-            SDJWTIssuer, ClaimsForSelectiveDisclosureStrategy, SDJWTSerializationFormat,
-        };
         use jsonwebtoken::EncodingKey;
-        use serde_json::{json, Map, Value};
+        use sd_jwt_rs::{
+            ClaimsForSelectiveDisclosureStrategy, SDJWTIssuer, SDJWTSerializationFormat,
+        };
+        use serde_json::{Map, Value, json};
+        use std::time::Instant;
 
         println!("==== SD-JWT Commit (issue) Benchmarks Start ====");
 
@@ -1033,7 +1184,10 @@ mod tests {
 
         for &size in &sizes {
             let mut user_claims_map = Map::new();
-            user_claims_map.insert("iss".to_string(), Value::String("https://example.com/issuer".to_string()));
+            user_claims_map.insert(
+                "iss".to_string(),
+                Value::String("https://example.com/issuer".to_string()),
+            );
             user_claims_map.insert("iat".to_string(), json!(1683000000));
             user_claims_map.insert("exp".to_string(), json!(1883000000));
             for i in 0..size {
@@ -1045,12 +1199,15 @@ mod tests {
             {
                 let issuer_key = EncodingKey::from_ec_pem(PRIVATE_ISSUER_PEM.as_bytes()).unwrap();
                 let mut issuer = SDJWTIssuer::new(issuer_key, None);
-                let _ = issuer.issue_sd_jwt(
-                    user_claims.clone(),
-                    ClaimsForSelectiveDisclosureStrategy::AllLevels,
-                    None, false,
-                    SDJWTSerializationFormat::Compact,
-                ).unwrap();
+                let _ = issuer
+                    .issue_sd_jwt(
+                        user_claims.clone(),
+                        ClaimsForSelectiveDisclosureStrategy::AllLevels,
+                        None,
+                        false,
+                        SDJWTSerializationFormat::Compact,
+                    )
+                    .unwrap();
             }
 
             let mut total_time = 0.0;
@@ -1058,12 +1215,15 @@ mod tests {
                 let issuer_key = EncodingKey::from_ec_pem(PRIVATE_ISSUER_PEM.as_bytes()).unwrap();
                 let mut issuer = SDJWTIssuer::new(issuer_key, None);
                 let start = Instant::now();
-                let _ = issuer.issue_sd_jwt(
-                    user_claims.clone(),
-                    ClaimsForSelectiveDisclosureStrategy::AllLevels,
-                    None, false,
-                    SDJWTSerializationFormat::Compact,
-                ).unwrap();
+                let _ = issuer
+                    .issue_sd_jwt(
+                        user_claims.clone(),
+                        ClaimsForSelectiveDisclosureStrategy::AllLevels,
+                        None,
+                        false,
+                        SDJWTSerializationFormat::Compact,
+                    )
+                    .unwrap();
                 total_time += start.elapsed().as_secs_f64() * 1000.0;
             }
 
@@ -1074,19 +1234,18 @@ mod tests {
 
     #[test]
     fn test_bbs_commit_benchmarks() {
-        use std::time::Instant;
         use pairing_crypto::bbs::{
-            ciphersuites::{bls12_381::KeyPair, bls12_381_g1_sha_256::sign},
             BbsSignRequest,
+            ciphersuites::{bls12_381::KeyPair, bls12_381_g1_sha_256::sign},
         };
+        use std::time::Instant;
 
         println!("==== BBS Commit (sign) Benchmarks Start ====");
 
         let sizes: Vec<usize> = vec![0, 50, 100, 150, 200];
         let epochs = 100;
 
-        const IKM: &[u8; 49] =
-            b"only_for_example_not_A_random_seed_at_Allllllllll";
+        const IKM: &[u8; 49] = b"only_for_example_not_A_random_seed_at_Allllllllll";
         const KEY_INFO: &[u8; 16] = b"example-key-info";
         let header: &[u8] = b"example-header";
 
@@ -1095,11 +1254,9 @@ mod tests {
             .expect("BBS key generation failed");
 
         for &size in &sizes {
-            let message_strings: Vec<String> = (0..size)
-                .map(|i| format!("attr_{}=val_{}", i, i))
-                .collect();
-            let messages: Vec<&[u8]> =
-                message_strings.iter().map(|s| s.as_bytes()).collect();
+            let message_strings: Vec<String> =
+                (0..size).map(|i| format!("attr_{}=val_{}", i, i)).collect();
+            let messages: Vec<&[u8]> = message_strings.iter().map(|s| s.as_bytes()).collect();
 
             // warm-up
             let _ = sign(&BbsSignRequest {
@@ -1107,7 +1264,8 @@ mod tests {
                 public_key: &public_key,
                 header: Some(header),
                 messages: Some(&messages),
-            }).expect("BBS sign warm-up failed");
+            })
+            .expect("BBS sign warm-up failed");
 
             let mut total_time = 0.0;
             for _ in 0..epochs {
@@ -1117,7 +1275,8 @@ mod tests {
                     public_key: &public_key,
                     header: Some(header),
                     messages: Some(&messages),
-                }).expect("BBS sign failed");
+                })
+                .expect("BBS sign failed");
                 total_time += start.elapsed().as_secs_f64() * 1000.0;
             }
 
@@ -1131,9 +1290,9 @@ mod tests {
     /// Using the actual Commitment::compute_vector_commitment (curve25519-dalek)
     #[test]
     fn test_our_commit_benchmarks() {
-        use std::time::Instant;
         use json_commit::ast::Node;
         use json_commit::commit::{commitment::Commitment, generator::GeneratorBuilder, path_tree};
+        use std::time::Instant;
 
         println!("==== Our Commit Benchmarks (Ristretto255) Start ====");
 
@@ -1154,45 +1313,43 @@ mod tests {
         }
 
         for &depth in &depths {
-        for &size in &sizes {
-            let mut samples = Vec::with_capacity(epochs);
+            for &size in &sizes {
+                let mut samples = Vec::with_capacity(epochs);
 
-            for _ in 0..epochs {
-                // Construct nested JSON
-                let mut current_val = serde_json::Value::Object(serde_json::Map::new());
-                if let serde_json::Value::Object(ref mut map) = current_val {
-                    for i in 0..size {
-                        map.insert(
-                            format!("attr_{}", i),
-                            serde_json::json!(format!("val_{}", i)),
-                        );
+                for _ in 0..epochs {
+                    // Construct nested JSON
+                    let mut current_val = serde_json::Value::Object(serde_json::Map::new());
+                    if let serde_json::Value::Object(ref mut map) = current_val {
+                        for i in 0..size {
+                            map.insert(
+                                format!("attr_{}", i),
+                                serde_json::json!(format!("val_{}", i)),
+                            );
+                        }
                     }
+                    for d in 0..(depth - 1) {
+                        let mut wrapper = serde_json::Map::new();
+                        wrapper.insert(format!("level_{}", depth - d), current_val);
+                        current_val = serde_json::Value::Object(wrapper);
+                    }
+
+                    let start = Instant::now();
+
+                    // Complete commitment generation process (Ristretto255)
+                    let ast = Node::from_value(current_val);
+                    let iv = b"benchmark_iv";
+                    let (hash_strings, values, _) = path_tree::extract_paths_and_values(&ast, iv);
+                    let generators = GeneratorBuilder::build_from_hashes(&hash_strings).unwrap();
+                    let _ = Commitment::compute_vector_commitment(&generators, &values).unwrap();
+
+                    let t_ms = start.elapsed().as_secs_f64() * 1000.0;
+                    samples.push(t_ms);
                 }
-                for d in 0..(depth - 1) {
-                    let mut wrapper = serde_json::Map::new();
-                    wrapper.insert(format!("level_{}", depth - d), current_val);
-                    current_val = serde_json::Value::Object(wrapper);
-                }
 
-                let start = Instant::now();
-
-                // Complete commitment generation process (Ristretto255)
-                let ast = Node::from_value(current_val);
-                let iv = b"benchmark_iv";
-                let (hash_strings, values, _) =
-                    path_tree::extract_paths_and_values(&ast, iv);
-                let generators =
-                    GeneratorBuilder::build_from_hashes(&hash_strings).unwrap();
-                let _ = Commitment::compute_vector_commitment(&generators, &values).unwrap();
-
-                let t_ms = start.elapsed().as_secs_f64() * 1000.0;
-                samples.push(t_ms);
+                samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                let median = samples[samples.len() / 2];
+                println!("OUR_PIPPENGER_COMMIT_CSV:{},{},{}", depth, size, median);
             }
-
-            samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            let median = samples[samples.len() / 2];
-            println!("OUR_PIPPENGER_COMMIT_CSV:{},{},{}", depth, size, median);
-        }
         }
 
         println!("==== Our Commit Benchmarks (Ristretto255) Done ====");
@@ -1229,31 +1386,32 @@ mod tests {
             for &n in &sizes {
                 let points: Vec<RistrettoPoint> =
                     (0..n).map(|_| RistrettoPoint::random(&mut OsRng)).collect();
-                let scalars: Vec<Scalar> =
-                    (0..n).map(|_| Scalar::random(&mut OsRng)).collect();
+                let scalars: Vec<Scalar> = (0..n).map(|_| Scalar::random(&mut OsRng)).collect();
 
                 // warm-up
-                let _ = scalars.iter().zip(points.iter())
+                let _ = scalars
+                    .iter()
+                    .zip(points.iter())
                     .map(|(s, p)| s * p)
                     .fold(RistrettoPoint::identity(), |acc, x| acc + x);
 
                 // (1) Serial naive
                 let t = Instant::now();
                 for _ in 0..epochs_per_size {
-                    let _acc = scalars.iter().zip(points.iter())
+                    let _acc = scalars
+                        .iter()
+                        .zip(points.iter())
                         .map(|(s, p)| s * p)
                         .fold(RistrettoPoint::identity(), |acc, x| acc + x);
                 }
-                let serial_ms =
-                    t.elapsed().as_secs_f64() * 1000.0 / epochs_per_size as f64;
+                let serial_ms = t.elapsed().as_secs_f64() * 1000.0 / epochs_per_size as f64;
 
                 // (2) Pippenger: curve25519-dalek vartime_multiscalar_mul
                 let t = Instant::now();
                 for _ in 0..epochs_per_size {
                     let _acc = RistrettoPoint::vartime_multiscalar_mul(&scalars, &points);
                 }
-                let pip_ms =
-                    t.elapsed().as_secs_f64() * 1000.0 / epochs_per_size as f64;
+                let pip_ms = t.elapsed().as_secs_f64() * 1000.0 / epochs_per_size as f64;
 
                 println!(
                     "{},{:.4},{:.4},{:.2}x",
@@ -1275,36 +1433,31 @@ mod tests {
             for &n in &sizes {
                 let points: Vec<G1Projective> =
                     (0..n).map(|_| G1Projective::rand(&mut rng)).collect();
-                let points_aff: Vec<_> =
-                    points.iter().map(|p| p.into_affine()).collect();
-                let scalars: Vec<Fr> =
-                    (0..n).map(|_| Fr::rand(&mut rng)).collect();
+                let points_aff: Vec<_> = points.iter().map(|p| p.into_affine()).collect();
+                let scalars: Vec<Fr> = (0..n).map(|_| Fr::rand(&mut rng)).collect();
 
                 // warm-up
-                let _ = points.iter().zip(scalars.iter()).fold(
-                    G1Projective::zero(),
-                    |acc, (p, s)| acc + *p * *s,
-                );
+                let _ = points
+                    .iter()
+                    .zip(scalars.iter())
+                    .fold(G1Projective::zero(), |acc, (p, s)| acc + *p * *s);
 
                 // (1) Serial naive
                 let t = Instant::now();
                 for _ in 0..epochs_per_size {
-                    let _acc = points.iter().zip(scalars.iter()).fold(
-                        G1Projective::zero(),
-                        |acc, (p, s)| acc + *p * *s,
-                    );
+                    let _acc = points
+                        .iter()
+                        .zip(scalars.iter())
+                        .fold(G1Projective::zero(), |acc, (p, s)| acc + *p * *s);
                 }
-                let serial_ms =
-                    t.elapsed().as_secs_f64() * 1000.0 / epochs_per_size as f64;
+                let serial_ms = t.elapsed().as_secs_f64() * 1000.0 / epochs_per_size as f64;
 
                 // (2) Pippenger (arkworks VariableBaseMSM)
                 let t = Instant::now();
                 for _ in 0..epochs_per_size {
-                    let _acc =
-                        G1Projective::msm(&points_aff, &scalars).unwrap();
+                    let _acc = G1Projective::msm(&points_aff, &scalars).unwrap();
                 }
-                let pip_ms =
-                    t.elapsed().as_secs_f64() * 1000.0 / epochs_per_size as f64;
+                let pip_ms = t.elapsed().as_secs_f64() * 1000.0 / epochs_per_size as f64;
 
                 println!(
                     "{},{:.4},{:.4},{:.2}x",

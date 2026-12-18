@@ -1,6 +1,7 @@
 import subprocess
 import os
 import sys
+from pathlib import Path
 from collections import defaultdict
 import matplotlib
 matplotlib.use("Agg")
@@ -9,7 +10,7 @@ import matplotlib.ticker as ticker
 
 def main():
     print("Running Proof Size Benchmarks...")
-    os.chdir('/home/parallels/Desktop/JSON_credential/json-credential/json-commit')
+    os.chdir(Path(__file__).resolve().parent)
     
     plt.rcParams['font.sans-serif'] = ['DejaVu Sans', 'Arial', 'Helvetica', 'sans-serif']
     plt.rcParams['axes.unicode_minus'] = False
@@ -18,6 +19,9 @@ def main():
     print("Running SD-JWCom proof size benchmarks...")
     cmd = ["cargo", "test", "test_proof_size_benchmarks", "--release", "--", "--nocapture"]
     result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if result.returncode != 0:
+        print(result.stderr)
+        sys.exit(result.returncode)
     
     data_by_depth = defaultdict(dict)
     
@@ -43,6 +47,9 @@ def main():
     print("Running SD-JWT proof size benchmarks...")
     cmd2 = ["cargo", "test", "test_sdjwt_proof_gen_benchmarks", "--release", "--", "--nocapture"]
     result2 = subprocess.run(cmd2, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if result2.returncode != 0:
+        print(result2.stderr)
+        sys.exit(result2.returncode)
     sdjwt_x, sdjwt_raw = [], []
     for line in result2.stdout.splitlines():
         if line.startswith("SDJWT_PROOF_SIZE_CSV:"):
@@ -55,6 +62,9 @@ def main():
     print("Running BBS+ proof size benchmarks...")
     cmd3 = ["cargo", "test", "test_bbs_proof_gen_benchmarks", "--release", "--", "--nocapture"]
     result3 = subprocess.run(cmd3, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if result3.returncode != 0:
+        print(result3.stderr)
+        sys.exit(result3.returncode)
     bbs_x, bbs_raw = [], []
     for line in result3.stdout.splitlines():
         if line.startswith("BBS_PROOF_SIZE_CSV:"):

@@ -1,13 +1,108 @@
 use crate::ast::Node;
 use crate::errors::JcError;
 use serde_json::Value;
+use std::collections::VecDeque;
 use tokio::sync::mpsc;
 use tokio::task::{self, JoinSet};
-use std::collections::VecDeque;
 
-
+use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
 use curve25519_dalek::ristretto::RistrettoPoint;
-use sha2::Sha512;
+use sha2::{Digest, Sha256, Sha512};
+use std::ops::Index;
+
+pub trait GeneratorSet {
+    fn h(&self) -> RistrettoPoint;
+    fn generators(&self) -> &[RistrettoPoint];
+
+    fn len(&self) -> usize {
+        self.generators().len()
+    }
+
+    fn iter(&self) -> std::slice::Iter<'_, RistrettoPoint> {
+        self.generators().iter()
+    }
+}
+
+#[derive(Clone)]
+pub struct PublicParameters {
+    h: RistrettoPoint,
+    generators: Vec<RistrettoPoint>,
+    transcript_digest: [u8; 32],
+}
+
+impl PublicParameters {
+    pub fn new(generators: Vec<RistrettoPoint>) -> Self {
+        let h = RISTRETTO_BASEPOINT_POINT;
+        let mut hasher = Sha256::new();
+        hasher.update(b"SD-JWCom/PublicParameters/v1");
+        hasher.update((generators.len() as u64).to_le_bytes());
+        hasher.update(h.compress().as_bytes());
+        for generator in &generators {
+            hasher.update(generator.compress().as_bytes());
+        }
+        let transcript_digest = hasher.finalize().into();
+
+        Self {
+            h,
+            generators,
+            transcript_digest,
+        }
+    }
+
+    pub fn h(&self) -> RistrettoPoint {
+        self.h
+    }
+
+    pub fn generators(&self) -> &[RistrettoPoint] {
+        &self.generators
+    }
+
+    pub fn transcript_digest(&self) -> &[u8; 32] {
+        &self.transcript_digest
+    }
+
+    pub fn len(&self) -> usize {
+        self.generators.len()
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, RistrettoPoint> {
+        self.generators.iter()
+    }
+}
+
+impl From<Vec<RistrettoPoint>> for PublicParameters {
+    fn from(generators: Vec<RistrettoPoint>) -> Self {
+        Self::new(generators)
+    }
+}
+
+impl Index<usize> for PublicParameters {
+    type Output = RistrettoPoint;
+
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.generators[index]
+    }
+}
+
+impl GeneratorSet for PublicParameters {
+    fn h(&self) -> RistrettoPoint {
+        self.h
+    }
+
+    fn generators(&self) -> &[RistrettoPoint] {
+        &self.generators
+    }
+}
+
+impl GeneratorSet for Vec<RistrettoPoint> {
+    fn h(&self) -> RistrettoPoint {
+        RISTRETTO_BASEPOINT_POINT
+    }
+
+    fn generators(&self) -> &[RistrettoPoint] {
+        self
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct PrimitiveEntry {
@@ -30,9 +125,7 @@ pub struct GeneratorBuilder;
 
 impl GeneratorBuilder {
     /// Map an array of precomputed hash strings to Ristretto255 group generators
-    pub fn build_from_hashes(
-        hash_strings: &[String],
-    ) -> Result<Vec<RistrettoPoint>, JcError> {
+    pub fn build_from_hashes(hash_strings: &[String]) -> Result<Vec<RistrettoPoint>, JcError> {
         let dst = CREDENTIAL_GENERATOR_DST;
         let generators = hash_strings
             .iter()
@@ -48,7 +141,6 @@ impl GeneratorBuilder {
         Ok(generators)
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -79,7 +171,13 @@ mod tests {
         let points = generators.unwrap();
         assert_eq!(points.len(), 2, "Incorrect number of generators");
 
-        println!("Generator based on the first hash: {:?}", points[0].compress());
-        println!("Generator based on the second hash: {:?}", points[1].compress());
+        println!(
+            "Generator based on the first hash: {:?}",
+            points[0].compress()
+        );
+        println!(
+            "Generator based on the second hash: {:?}",
+            points[1].compress()
+        );
     }
 }

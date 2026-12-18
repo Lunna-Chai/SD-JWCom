@@ -1,7 +1,7 @@
 import subprocess
 import os
 import sys
-from collections import defaultdict
+from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -9,13 +9,16 @@ import matplotlib.ticker as ticker
 
 def main():
     print("Running Rust Proof Generation benchmarks...")
-    os.chdir('/home/parallels/Desktop/JSON_credential/json-credential/json-commit')
+    os.chdir(Path(__file__).resolve().parent)
     
     plt.rcParams['font.sans-serif'] = ['DejaVu Sans', 'Arial', 'Helvetica', 'sans-serif']
     plt.rcParams['axes.unicode_minus'] = False
     
-    cmd = ["taskset", "-c", "2-3", "nice", "-n", "-5", "cargo", "test", "test_proof_gen_benchmarks", "--release", "--", "--nocapture"]
+    cmd = ["cargo", "test", "test_proof_gen_benchmarks", "--release", "--", "--nocapture"]
     result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if result.returncode != 0:
+        print(result.stderr)
+        sys.exit(result.returncode)
     
     sizes = []
     times = []
@@ -35,8 +38,11 @@ def main():
     
     # Run SD-JWT benchmark for comparison
     print("Running SD-JWT (sd-jwt-rust) Proof Generation benchmarks...")
-    cmd2 = ["taskset", "-c", "2-3", "nice", "-n", "-5", "cargo", "test", "test_sdjwt_proof_gen_benchmarks", "--release", "--", "--nocapture"]
+    cmd2 = ["cargo", "test", "test_sdjwt_proof_gen_benchmarks", "--release", "--", "--nocapture"]
     result2 = subprocess.run(cmd2, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if result2.returncode != 0:
+        print(result2.stderr)
+        sys.exit(result2.returncode)
     
     sdjwt_sizes = []
     sdjwt_times = []
@@ -48,8 +54,11 @@ def main():
 
     # Run BBS (pairing_crypto) benchmark for comparison
     print("Running BBS (pairing_crypto) Proof Generation benchmarks...")
-    cmd3 = ["taskset", "-c", "2-3", "nice", "-n", "-5", "cargo", "test", "test_bbs_proof_gen_benchmarks", "--release", "--", "--nocapture"]
+    cmd3 = ["cargo", "test", "test_bbs_proof_gen_benchmarks", "--release", "--", "--nocapture"]
     result3 = subprocess.run(cmd3, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if result3.returncode != 0:
+        print(result3.stderr)
+        sys.exit(result3.returncode)
 
     bbs_sizes = []
     bbs_times = []
@@ -84,21 +93,17 @@ def main():
     plt.xlabel('Number of Opened Values', fontsize=12)
     plt.ylabel('Proof Generation Time (ms)', fontsize=12)
     plt.xlim(0, 100)
-    all_times = times + sdjwt_times + bbs_times
-    positive = [t for t in all_times if t > 0]
-    y_lo = max(min(positive) * 0.5, 1e-3)
-    y_hi = max(all_times) * 1.5
-    plt.yscale('log')
-    plt.ylim(y_lo, y_hi)
+    plt.yscale('linear')
+    plt.ylim(0, 18)
     
     ax = plt.gca()
     
-    ax.yaxis.set_major_locator(ticker.LogLocator(base=10.0))
-    ax.yaxis.set_minor_locator(ticker.LogLocator(base=10.0, subs=(2,3,4,5,6,7,8,9)))
-    ax.yaxis.set_major_formatter(ticker.LogFormatterMathtext())
+    ax.yaxis.set_major_locator(ticker.MultipleLocator(2))
+    ax.yaxis.set_minor_locator(ticker.MultipleLocator(1))
+    ax.yaxis.set_major_formatter(ticker.FormatStrFormatter('%.0f'))
     
-    ax.grid(True, which='major', linestyle='-', alpha=0.8)
-    ax.grid(True, which='minor', linestyle=':', alpha=0.4)
+    ax.grid(True, which='major', linestyle='-', alpha=0.65)
+    ax.grid(True, which='minor', linestyle=':', alpha=0.3)
     
     plt.xticks([0, 20, 40, 60, 80, 100])
     
